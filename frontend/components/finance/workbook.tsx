@@ -13,7 +13,7 @@ export function WorkbookGrid({ workbook, preview }: { workbook?: Workbook; previ
   const [selected, setSelected] = useState("");
   const [filter, setFilter] = useState("");
   const sheet = workbook?.tabs[tab];
-  const columns = sheet?.rows[0] ?? ["Income Statement", "Aug-26", "Sep-26", "Oct-26", "Nov-26", "Dec-26", "Jan-27", "Feb-27", "Mar-27", "Apr-27", "May-27", "Cumulative"];
+  const columns = sheet?.rows[0] ?? ["Income Statement", "Aug-25", "Sep-25", "Oct-25", "Nov-25", "Dec-25", "Jan-26", "Feb-26", "Mar-26", "Apr-26", "May-26", "Jun-26", "Jul-26", "Aug-26", "Sep-26", "Oct-26", "Nov-26", "Dec-26", "Jan-27", "Feb-27", "Mar-27", "Apr-27", "May-27", "Cumulative"];
   const placeholders = ["Revenue", "Merchandise Sales", "Student Dues", "Fundraising Revenue", "Total Revenue", "Expenses", "Tournament Fees", "Total Expenses", "Net Income"];
   const rows = sheet?.rows.slice(1) ?? placeholders.map((label) => [label, ...columns.slice(1).map(() => null)]);
   const visible = rows

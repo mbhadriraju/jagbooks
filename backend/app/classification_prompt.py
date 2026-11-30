@@ -250,4 +250,5 @@ CLASSIFICATION_RULES = """You are a financial transaction extraction and classif
                 - Do not include totals or document summaries as transactions.
                 - Do not produce additional transactions for secondary accounting effects.
                 - Check that extracted values match the source.
-                - Return JSON only. Do not include explanations or Markdown."""
+                - Return JSON only. Do not include explanations or Markdown.
+                - The statement contains entries from Aug-2025 to May-2027. ONLY report data that are within these bounds."""

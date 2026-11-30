@@ -236,7 +236,7 @@ Uploading bytes completes before a version can become current. Postgres checks S
 
 ### Template and accounting behavior
 
-The packaged template retains the three source tabs, month columns (Aug 2026–May 2027), tables, styles, formulas, and opening balances. Only targeted numeric input cells change during document updates. Bank deposits update the Balance Sheet's numeric Bank Deposits row, preserving Cash Flow's linked Cash Deposits formulas. Unlike the prototype's batch-replacement behavior, updates accumulate on existing values, including manual corrections. No secondary accounting entries are invented.
+The packaged template retains the three source tabs, month columns (Aug 2025 - 2027), tables, styles, formulas, and opening balances. Only targeted numeric input cells change during document updates. Bank deposits update the Balance Sheet's numeric Bank Deposits row, preserving Cash Flow's linked Cash Deposits formulas. Unlike the prototype's batch-replacement behavior, updates accumulate on existing values, including manual corrections. No secondary accounting entries are invented.
 
 Manual XLSX uploads must keep the current workbook's tabs/order, table layout, row labels, month columns, dimensions, and formula-cell locations. Numeric values may change; formula expressions may change in existing formula cells. Mapped input cells must remain numeric/blank, within limits and with at most two decimals. Workbooks with macros/external workbook links are rejected. Excel/LibreOffice recalculates formulas when an automatically updated file opens; Python preserves formulas and does not act as a spreadsheet calculation engine. Existing template formulas are preserved, not independently audited as a complete accounting model.
 
