@@ -112,9 +112,6 @@ def validate(content, baseline=None):
             invalid("Workbook month columns must stay unchanged.")
         if [(t.name, t.ref) for t in ws.tables.values()] != [(t.name, t.ref) for t in old.tables.values()]:
             invalid("Workbook tables must stay unchanged.")
-        for row in range(1, old.max_row + 1):
-            if ws.cell(row, 1).value != old.cell(row, 1).value:
-                invalid("Workbook row labels must stay unchanged.")
         for cell in old[1]:
             new = ws.cell(1, cell.column).value
             if month(cell.value) is None and new != cell.value:
