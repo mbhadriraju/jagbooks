@@ -7,7 +7,7 @@ from starlette.concurrency import run_in_threadpool
 from app.auth import get_db, get_google_db, provider_status
 from app.database import MAX_FILE_BYTES, Supabase, settings
 from app.observability import RequestLoggingMiddleware
-from app.schemas import RestoreInput, SheetInput, TransactionInput
+from app.schemas import PublishReviewInput, RestoreInput, ReviewEdits, SheetInput, TransactionInput
 from app.spreadsheet import workbook
 from app import rolling
 from app.workbooks import XLSX_MIME, dashboard
@@ -156,14 +156,16 @@ async def upload(
 
 
 @app.post("/files/{file_id}/review")
-def preview_source(file_id: UUID, response: Response, db: Supabase = Depends(get_google_db)):
+def preview_source(
+    file_id: UUID, response: Response, data: ReviewEdits | None = None, db: Supabase = Depends(get_google_db),
+):
     response.headers["Cache-Control"] = "private, no-store"
-    return rolling.source_review(db, file_id)
+    return rolling.source_review(db, file_id, data.category_overrides if data else None)
 
 
 @app.put("/files/{file_id}/review")
-def publish_source(file_id: UUID, data: RestoreInput, db: Supabase = Depends(get_google_db)):
-    version = rolling.publish_review(db, file_id, data.expected_version_id)
+def publish_source(file_id: UUID, data: PublishReviewInput, db: Supabase = Depends(get_google_db)):
+    version = rolling.publish_review(db, file_id, data.expected_version_id, data.category_overrides)
     return {"version": version["version"]}
 
 

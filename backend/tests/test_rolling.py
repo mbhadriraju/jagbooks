@@ -255,3 +255,40 @@ def test_review_http_workflow_stores_source_before_extraction(db, monkeypatch):
     published = request("PUT", review_url, json={"expected_version_id": head["id"]})
     assert published.status_code == 200 and published.json()["version"] == 2
     assert amount(db) == 12.5
+
+
+def test_review_category_edits_preview_and_publish_only_selected_rows(db, monkeypatch):
+    from app.auth import get_google_db
+    from app.main import app
+
+    app.dependency_overrides[get_google_db] = lambda: db
+    head = rolling.initialize(db, SHEET["id"])
+    source = store_upload(db, SHEET, "report.pdf", "application/pdf", b"%PDF-category-edits")
+    rows = [
+        valid_row(1250, category="travel_expenses", kind="expense"),
+        valid_row(500, category="travel_expenses", kind="expense"),
+        valid_row(350, category=None, kind=None),
+    ]
+    monkeypatch.setattr("app.rolling.extract", lambda *_: rows)
+    url = f"/files/{source['id']}/review"
+    original = request("POST", url).json()
+    assert original["blocked"]
+    assert "meal_expenses" in original["categories"]["expense"]
+
+    edits = {"category_overrides": {"0": "meal_expenses", "2": "printing_materials"}}
+    reviewed = request("POST", url, json=edits)
+    assert reviewed.status_code == 200
+    changes = reviewed.json()["changes"]
+    assert {change["cell"]: change["delta_cents"] for change in changes} == {"Q15": 500, "Q17": 1250, "Q21": 350}
+    assert rolling.current(db, SHEET["id"])["id"] == head["id"]
+
+    for invalid in ({"3": "meal_expenses"}, {"0": "unknown"}):
+        body = {"category_overrides": invalid}
+        assert request("POST", url, json=body).status_code == 422
+        assert request("PUT", url, json={**body, "expected_version_id": head["id"]}).status_code == 422
+    published = request("PUT", url, json={**edits, "expected_version_id": reviewed.json()["version_id"]})
+    assert published.status_code == 200
+    assert amount(db, cell="Q15") == 5
+    assert amount(db, cell="Q17") == 12.5
+    assert amount(db, cell="Q21") == 3.5
+    assert request("POST", url).json()["rows"] == rows

@@ -5,7 +5,10 @@ from uuid import uuid4
 from fastapi import HTTPException
 
 from app.extraction import extract
+from app.models import CATEGORIES
 from app.workbooks import TEMPLATE, WORKBOOK_BUCKET, XLSX_MIME, apply_batch, batch_changes, load, summary, validate
+
+CATEGORY_CLASSES = {category: kind for kind, categories in CATEGORIES.items() for category in categories}
 
 
 def record(db, table, record_id):
@@ -41,7 +44,7 @@ def stage(db, sheet_id, content):
     return obj
 
 
-def commit(db, sheet_id, expected, obj, operation, *, totals=None, source=None, restored=None):
+def commit(db, sheet_id, expected, obj, operation, *, totals=None, source=None, restored=None, require_new=False):
     result = db.rpc("finance_commit_workbook", {
         "p_sheet": str(sheet_id), "p_expected": str(expected) if expected else None,
         "p_object": obj["id"] if obj else None, "p_operation": operation,
@@ -50,6 +53,8 @@ def commit(db, sheet_id, expected, obj, operation, *, totals=None, source=None, 
     })
     if result.get("conflict"):
         raise HTTPException(409, {"message": "Workbook changed. Download current version and retry.", "current_version_id": result.get("current_id")})
+    if require_new and result.get("already_applied"):
+        raise HTTPException(409, "This source is already included in the current workbook.")
     return result["revision"]
 
 
@@ -88,7 +93,17 @@ def extract_source(db, file_id):
     return source, extracted[0]["rows"]
 
 
-def source_review(db, file_id):
+def apply_category_overrides(rows, overrides: dict[int, str] | None):
+    updated = rows.copy()
+    for index, category in (overrides or {}).items():
+        kind = CATEGORY_CLASSES.get(category)
+        if not 0 <= index < len(rows) or kind is None:
+            raise HTTPException(422, "Choose a valid category for an extracted transaction.")
+        updated[index] = {**rows[index], "category": category, "financial_class": kind}
+    return updated
+
+
+def source_review(db, file_id, overrides: dict[int, str] | None = None):
     source, rows = extract_source(db, file_id)
     head = current(db, source["sheet_id"])
     if not head:
@@ -96,9 +111,10 @@ def source_review(db, file_id):
     applied = str(file_id) in head["applied_file_ids"]
     changes, blocked = [], None
     if not applied:
+        reviewed_rows = apply_category_overrides(rows, overrides)
         try:
             workbook = load(bytes_for(db, head))
-            changes = batch_changes(workbook, rows)
+            changes = batch_changes(workbook, reviewed_rows)
         except HTTPException as exc:
             if exc.status_code != 422:
                 raise
@@ -106,21 +122,25 @@ def source_review(db, file_id):
     return {
         "file": {key: source[key] for key in ("id", "sheet_id", "filename")},
         "rows": rows, "changes": changes, "blocked": blocked, "applied": applied,
-        "version_id": head["id"],
+        "version_id": head["id"], "categories": CATEGORIES,
     }
 
 
-def publish_review(db, file_id, expected):
+def publish_review(db, file_id, expected, overrides: dict[int, str] | None = None):
     source, rows = extract_source(db, file_id)
     sheet_id = source["sheet_id"]
     head = current(db, sheet_id)
     if head and str(file_id) in head["applied_file_ids"]:
+        if overrides:
+            raise HTTPException(409, "This source is already included in the current workbook.")
         return head
     if (head["id"] if head else None) != (str(expected) if expected else None):
         raise HTTPException(409, "Workbook changed. Refresh the review before applying.")
-    content = apply_batch(bytes_for(db, head), rows)
+    content = apply_batch(bytes_for(db, head), apply_category_overrides(rows, overrides))
     obj = stage(db, sheet_id, content)
-    return commit(db, sheet_id, head["id"], obj, "source", totals=summary(content), source=file_id)
+    return commit(
+        db, sheet_id, head["id"], obj, "source", totals=summary(content), source=file_id, require_new=bool(overrides),
+    )
 
 
 def source_update(db, file_id):

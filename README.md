@@ -213,7 +213,7 @@ Vercel Functions limit request and response bodies to 4.5 MB. The deployed brows
 
 ### Reviewed source uploads
 
-Analysis uploads PDF, PNG, JPEG or WebP to `POST /sheets/{id}/files?review=true&filename=...`. FastAPI stores the original privately and returns its source ID. The review page calls `POST /files/{id}/review` to extract the draft and calculate the before/after changes against the current workbook. `PUT /files/{id}/review` with `expected_version_id` applies the reviewed batch. A competing change returns 409 and requires refreshing the review. Stored sources can be reopened from Analysis. The upload endpoint's default automatic behavior remains available to existing API callers.
+Analysis uploads PDF, PNG, JPEG or WebP to `POST /sheets/{id}/files?review=true&filename=...`. FastAPI stores the original privately and returns its source ID. The review page calls `POST /files/{id}/review` to extract the draft and calculate the before/after changes against the current workbook. Use the Category dropdown on any extracted transaction to update the preview before applying. Both review requests accept optional `category_overrides` keyed by zero-based transaction index. `PUT /files/{id}/review` with `expected_version_id` applies the reviewed batch. A competing change returns 409 and requires refreshing the review. Stored sources can be reopened from Analysis. The upload endpoint's default automatic behavior remains available to existing API callers.
 
 ## Rolling workbook workflow
 

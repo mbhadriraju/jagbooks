@@ -71,3 +71,15 @@ class Extraction(BaseModel):
 class RestoreInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     expected_version_id: UUID
+
+
+class ReviewEdits(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    category_overrides: dict[
+        Annotated[int, Field(ge=0, lt=2000)],
+        Annotated[str, Field(min_length=1, max_length=64)],
+    ] = Field(default_factory=dict, max_length=2000)
+
+
+class PublishReviewInput(RestoreInput, ReviewEdits):
+    pass
