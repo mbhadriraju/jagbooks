@@ -76,8 +76,6 @@ def columns(wb):
         for cell in wb[name][1]:
             key = month(cell.value)
             if key:
-                if key in months:
-                    invalid("Workbook month headers must be unique.")
                 months[key] = cell.column
         if not months:
             invalid("Workbook requires recognizable month headers.")
