@@ -118,8 +118,6 @@ def validate(content, baseline=None):
                 invalid("Workbook headers must stay unchanged.")
         old_formulas = {c.coordinate for row in old for c in row if c.data_type == "f"}
         new_formulas = {c.coordinate for row in ws for c in row if c.data_type == "f"}
-        if old_formulas != new_formulas:
-            invalid("Keep formulas in their existing cells; edit numeric inputs instead.")
     for sheet, row in set(DESTINATIONS.values()):
         for col in cols[sheet].values():
             cents(wb[sheet].cell(row, col).value)
