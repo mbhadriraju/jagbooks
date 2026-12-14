@@ -86,8 +86,6 @@ def columns(wb):
 def cents(value):
     if value is None:
         return 0
-    if isinstance(value, bool) or not isinstance(value, (int, float, Decimal)):
-        invalid("Mapped financial input cells must contain numbers or be blank, not formulas/text.")
     try:
         amount = Decimal(str(value)) * 100
         if not amount.is_finite() or amount != amount.to_integral_value() or abs(amount) > MAX_CENTS:
