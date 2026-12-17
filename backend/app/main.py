@@ -2,12 +2,13 @@ from hashlib import sha256
 from uuid import UUID, uuid4
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
+from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
 
 from app.auth import get_db, get_google_db, provider_status
 from app.database import MAX_FILE_BYTES, Supabase, settings
 from app.observability import RequestLoggingMiddleware
-from app.schemas import PublishReviewInput, RestoreInput, ReviewEdits, SheetInput, TransactionInput
+from app.schemas import PublishReviewInput, RestoreInput, ReviewEdits, SheetInput, TransactionInput, WorkbookEdits
 from app.spreadsheet import workbook
 from app import rolling
 from app.workbooks import XLSX_MIME, dashboard
@@ -160,12 +161,12 @@ def preview_source(
     file_id: UUID, response: Response, data: ReviewEdits | None = None, db: Supabase = Depends(get_google_db),
 ):
     response.headers["Cache-Control"] = "private, no-store"
-    return rolling.source_review(db, file_id, data.category_overrides if data else None)
+    return rolling.source_review(db, file_id, data)
 
 
 @app.put("/files/{file_id}/review")
 def publish_source(file_id: UUID, data: PublishReviewInput, db: Supabase = Depends(get_google_db)):
-    version = rolling.publish_review(db, file_id, data.expected_version_id, data.category_overrides)
+    version = rolling.publish_review(db, file_id, data.expected_version_id, data)
     return {"version": version["version"]}
 
 
@@ -253,7 +254,7 @@ def workbook_preview(sheet_id: UUID, response: Response, db: Supabase = Depends(
     if not head:
         raise HTTPException(404, "Workbook not initialized.")
     response.headers["Cache-Control"] = "private, no-store"
-    return {**dashboard(rolling.bytes_for(db, head)), "version": head["version"]}
+    return {**dashboard(rolling.bytes_for(db, head)), "version": head["version"], "version_id": head["id"]}
 
 
 @app.get("/sheets/{sheet_id}/workbook/head")
@@ -283,6 +284,21 @@ async def replace_workbook(sheet_id: UUID, request: Request, expected_version_id
             raise HTTPException(413, "Maximum workbook size is 10 MiB.")
         chunks.append(chunk)
     return await run_in_threadpool(rolling.manual_replace, db, sheet_id, b"".join(chunks), expected_version_id)
+
+
+@app.put("/sheets/{sheet_id}/workbook/cells")
+async def save_workbook_cells(sheet_id: UUID, request: Request, db: Supabase = Depends(get_google_db)):
+    body = bytearray()
+    async for chunk in request.stream():
+        if len(body) + len(chunk) > 1024 * 1024:
+            raise HTTPException(413, "Workbook edits exceed 1 MiB.")
+        body.extend(chunk)
+    try:
+        data = WorkbookEdits.model_validate_json(body)
+    except ValidationError:
+        raise HTTPException(422, "Invalid workbook edits.") from None
+    version = await run_in_threadpool(rolling.save_cells, db, sheet_id, data)
+    return {"version": version["version"]}
 
 
 @app.post("/versions/{version_id}/restore", status_code=201)

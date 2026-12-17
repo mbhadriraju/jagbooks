@@ -21,7 +21,7 @@ structlog.configure(
 log = structlog.get_logger()
 UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 ROUTES = {"/health", "/auth/me", "/auth/providers", "/auth/access", "/auth/login", "/groups", "/sheets", "/sheets/{sheet_id}/files", "/files/{file_id}/download", "/files/{file_id}/process", "/sheets/{sheet_id}/transactions", "/transactions/{transaction_id}", "/sheets/{sheet_id}/summary", "/sheets/{sheet_id}/versions", "/versions/{version_id}/download", "/versions/{version_id}/restore", "/sheets/{sheet_id}/workbook", "/sheets/{sheet_id}/workbook/head", "/sheets/{sheet_id}/workbook/initialize", "/sheets/{sheet_id}/transaction-snapshots"}
-ROUTES.update({"/auth/browser-config", "/finance/access", "/files/{file_id}/review", "/sheets/{sheet_id}/workbook/preview"})
+ROUTES.update({"/auth/browser-config", "/finance/access", "/files/{file_id}/review", "/sheets/{sheet_id}/workbook/preview", "/sheets/{sheet_id}/workbook/cells"})
 
 
 def identifier(value):

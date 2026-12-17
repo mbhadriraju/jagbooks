@@ -88,5 +88,5 @@ def extract(content: bytes, mime: str) -> list[dict]:
         payload = json.loads(choice.message.content, parse_float=Decimal, parse_int=Decimal)
         rows = Extraction.model_validate(payload).transactions
         return [row.to_draft().model_dump(mode="json") for row in rows]
-    except (GroqError, ValueError, InvalidOperation, AttributeError, TypeError) as e:
-        raise HTTPException(502, f"Extraction failed. Source retained; retry processing {type(e).__name__}") from None
+    except (GroqError, ValueError, InvalidOperation, AttributeError, TypeError):
+        raise HTTPException(502, "Extraction failed. Source retained; retry processing.") from None

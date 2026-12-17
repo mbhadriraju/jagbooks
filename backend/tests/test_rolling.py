@@ -14,12 +14,12 @@ from app.workbooks import DESTINATIONS, TEMPLATE, WORKBOOK_BUCKET, XLSX_MIME, ap
 from test_api import FakeDB, SHEET, db, request, valid_row
 
 
-def amount(db, revision=None, cell="E5", sheet="Income Statement"):
+def amount(db, revision=None, cell="Q5", sheet="Income Statement"):
     revision = revision or rolling.current(db, SHEET["id"])
     return load_workbook(BytesIO(rolling.bytes_for(db, revision)))[sheet][cell].value
 
 
-def edited(content, value, cell="E5", sheet="Income Statement"):
+def edited(content, value, cell="Q5", sheet="Income Statement"):
     wb = load_workbook(BytesIO(content))
     wb[sheet][cell] = value
     output = BytesIO()
@@ -52,7 +52,7 @@ def test_manual_upload_becomes_latest_then_next_source_adds(db, monkeypatch):
     assert rolling.bytes_for(db, manual) == replacement and amount(db) == 80
     _, next_head = upload_source(db, monkeypatch, b"%PDF-new", 225)
     assert amount(db) == 82.25 and next_head["parent_id"] == manual["id"]
-    assert next_head["summary"]["monthly"][3]["revenue_cents"] == 8225
+    assert next_head["summary"]["monthly"][15]["revenue_cents"] == 8225
 
 
 def test_restore_overrides_head_without_destroying_history_and_upload_uses_restored_base(db, monkeypatch):
@@ -129,12 +129,29 @@ def test_incomplete_extraction_or_out_of_period_source_never_changes_existing_he
         assert db.rows("finance_extractions", file_id="eq." + f["id"])
 
 
-def test_upload_bad_workbook_rejects_structure_formulas_and_subcent_inputs():
+def test_upload_bad_workbook_rejects_structure_and_subcent_inputs():
     base = TEMPLATE.read_bytes()
-    for content in (b"not an xlsx", edited(base, "bad"), edited(base, 0.001), edited(base, "=1+1"), edited(base, "Different label", "A5"), edited(base, None, "E10")):
+    for content in (b"not an xlsx", edited(base, "bad"), edited(base, 0.001), edited(base, "Different label", "A5")):
         with pytest.raises(HTTPException) as error:
             validate(content, base)
         assert error.value.status_code == 422
+
+
+def test_replace_workbook_without_trailing_balance_sheet_total(db):
+    head = rolling.initialize(db, SHEET["id"])
+    workbook = load_workbook(BytesIO(rolling.bytes_for(db, head)))
+    balance = workbook["Balance Sheet"]
+    balance.delete_cols(balance.max_column)
+    output = BytesIO()
+    workbook.save(output)
+    content = output.getvalue()
+
+    manual = rolling.manual_replace(db, SHEET["id"], content, head["id"])
+    assert rolling.bytes_for(db, manual) == content
+    updated = apply_batch(content, [valid_row(125, category="bank_deposits", kind="cash_flow")])
+    result = load_workbook(BytesIO(updated))
+    assert result["Balance Sheet"].max_column == balance.max_column
+    assert result["Balance Sheet"]["R5"].value == 1.25
 
 
 def test_template_mapping_covers_all_categories_preserves_balances_formulas_and_styles():
@@ -146,11 +163,11 @@ def test_template_mapping_covers_all_categories_preserves_balances_formulas_and_
             updated = apply_batch(base, [valid_row(125, category=category, kind=kind)])
             result = load_workbook(BytesIO(updated))
             sheet, row = DESTINATIONS[(kind, category)]
-            col = 5 if sheet == "Income Statement" else 6
+            col = 17 if sheet == "Income Statement" else 18
             assert result[sheet].cell(row, col).value == 1.25
             assert result["Balance Sheet"]["B4"].value == wb["Balance Sheet"]["B4"].value == 500
             assert result["Cash Flow Statement"]["B12"].value == 2000
-            assert result["Cash Flow Statement"]["F5"].value == wb["Cash Flow Statement"]["F5"].value
+            assert result["Cash Flow Statement"]["R5"].value == wb["Cash Flow Statement"]["R5"].value
             for name in wb.sheetnames:
                 assert result[name].tables.keys() == wb[name].tables.keys()
                 for old_row in wb[name]:
@@ -170,7 +187,7 @@ def test_download_replace_restore_routes_and_workbook_summary(db, monkeypatch):
     assert response.status_code == 200
     manual = response.json()
     totals = request("GET", f"/sheets/{SHEET['id']}/summary").json()
-    assert totals["monthly"][3]["revenue_cents"] == 4200
+    assert totals["monthly"][15]["revenue_cents"] == 4200
     restore = request("POST", f"/versions/{first['id']}/restore", json={"expected_version_id": manual["id"]})
     assert restore.status_code == 201 and amount(db) == 12.5
     assert request("GET", f"/versions/{manual['id']}/download").content == replacement
@@ -215,15 +232,40 @@ def test_review_stages_without_applying_and_rejects_stale_confirmation(db, monke
     assert rolling.source_review(db, source["id"])["applied"]
 
 
-def test_dashboard_uses_cash_statement_inputs_and_flags_custom_formula():
+def test_dashboard_recalculates_cross_sheet_formulas_and_keeps_unavailable_results_blank():
     from app.workbooks import dashboard
 
     content = apply_batch(TEMPLATE.read_bytes(), [valid_row(1250, category="bank_deposits", kind="cash_flow")])
+    content = edited(content, "=SUM(R5,2*3)", "R11", "Cash Flow Statement")
+    content = edited(content, "='Cash Flow Statement'!R11", "R4", "Balance Sheet")
+    content = edited(content, "=R12", "R12", "Balance Sheet")
+    content = edited(content, "=IF(1,99,0)", "R19", "Balance Sheet")
+    validate(content)
     preview = dashboard(content)
-    assert preview["monthly"][3]["cash_flow_cents"] == 1250
-    assert preview["monthly"][3]["net_cents"] == 0
-    assert preview["tabs"][2]["computed"]["F11"] == 1250
-    assert dashboard(edited(content, "=1", "F11", "Cash Flow Statement"))["monthly"][3]["cash_flow_cents"] is None
+    assert preview["monthly"][15]["cash_flow_cents"] == 1850
+    assert preview["tabs"][2]["computed"]["R5"] == 1250
+    assert preview["tabs"][1]["computed"]["R4"] == 1850
+    assert preview["tabs"][1]["computed"]["R10"] == 3100
+    assert "R12" not in preview["tabs"][1]["computed"]
+    assert "R19" not in preview["tabs"][1]["computed"]
+
+
+def test_formula_replacement_preserves_links_and_blocks_only_uploads_that_target_them(db, monkeypatch):
+    head = rolling.initialize(db, SHEET["id"])
+    content = edited(rolling.bytes_for(db, head), "='Cash Flow Statement'!R12", "R4", "Balance Sheet")
+    content = edited(content, None, "Q10", "Income Statement")
+    manual = rolling.manual_replace(db, SHEET["id"], content, head["id"])
+    assert rolling.bytes_for(db, manual) == content
+    monkeypatch.setattr("app.rolling.extract", lambda *_: [valid_row(category="cash", kind="asset")])
+    source = store_upload(db, SHEET, "cash.pdf", "application/pdf", b"%PDF-linked-cash")
+    preview = rolling.source_review(db, source["id"])
+    assert "Balance Sheet!R4 contains a formula" in preview["blocked"]
+    with pytest.raises(HTTPException, match="Balance Sheet!R4 contains a formula"):
+        rolling.publish_review(db, source["id"], manual["id"])
+    assert rolling.current(db, SHEET["id"])["id"] == manual["id"]
+    _, updated = upload_source(db, monkeypatch, b"%PDF-dues")
+    assert amount(db, updated) == 12.5
+    assert amount(db, updated, "R4", "Balance Sheet") == "='Cash Flow Statement'!R12"
 
 
 def test_review_http_workflow_stores_source_before_extraction(db, monkeypatch):
@@ -257,7 +299,7 @@ def test_review_http_workflow_stores_source_before_extraction(db, monkeypatch):
     assert amount(db) == 12.5
 
 
-def test_review_category_edits_preview_and_publish_only_selected_rows(db, monkeypatch):
+def test_review_category_and_amount_edits_preview_and_publish_only_selected_rows(db, monkeypatch):
     from app.auth import get_google_db
     from app.main import app
 
@@ -265,9 +307,9 @@ def test_review_category_edits_preview_and_publish_only_selected_rows(db, monkey
     head = rolling.initialize(db, SHEET["id"])
     source = store_upload(db, SHEET, "report.pdf", "application/pdf", b"%PDF-category-edits")
     rows = [
-        valid_row(1250, category="travel_expenses", kind="expense"),
+        valid_row(-1250),
         valid_row(500, category="travel_expenses", kind="expense"),
-        valid_row(350, category=None, kind=None),
+        valid_row(None, category=None, kind=None),
     ]
     monkeypatch.setattr("app.rolling.extract", lambda *_: rows)
     url = f"/files/{source['id']}/review"
@@ -275,20 +317,62 @@ def test_review_category_edits_preview_and_publish_only_selected_rows(db, monkey
     assert original["blocked"]
     assert "meal_expenses" in original["categories"]["expense"]
 
-    edits = {"category_overrides": {"0": "meal_expenses", "2": "printing_materials"}}
+    edits = {
+        "category_overrides": {"0": "meal_expenses", "2": "printing_materials"},
+        "amount_overrides": {"0": 1275, "2": 350},
+    }
     reviewed = request("POST", url, json=edits)
     assert reviewed.status_code == 200
     changes = reviewed.json()["changes"]
-    assert {change["cell"]: change["delta_cents"] for change in changes} == {"Q15": 500, "Q17": 1250, "Q21": 350}
+    assert {change["cell"]: change["delta_cents"] for change in changes} == {"Q15": 500, "Q17": 1275, "Q21": 350}
     assert rolling.current(db, SHEET["id"])["id"] == head["id"]
 
-    for invalid in ({"3": "meal_expenses"}, {"0": "unknown"}):
-        body = {"category_overrides": invalid}
+    for body in (
+        {"category_overrides": {"3": "meal_expenses"}},
+        {"category_overrides": {"0": "unknown"}},
+        {"amount_overrides": {"3": 100}},
+        {"amount_overrides": {"0": 12.5}},
+        {"amount_overrides": {"0": "100"}},
+        {"amount_overrides": {"0": True}},
+        {"amount_overrides": {"0": 100_000_000_001}},
+    ):
         assert request("POST", url, json=body).status_code == 422
         assert request("PUT", url, json={**body, "expected_version_id": head["id"]}).status_code == 422
     published = request("PUT", url, json={**edits, "expected_version_id": reviewed.json()["version_id"]})
     assert published.status_code == 200
     assert amount(db, cell="Q15") == 5
-    assert amount(db, cell="Q17") == 12.5
+    assert amount(db, cell="Q17") == 12.75
+    assert amount(db) is None
     assert amount(db, cell="Q21") == 3.5
     assert request("POST", url).json()["rows"] == rows
+
+
+def test_inline_edits_publish_atomically_and_reject_stale_or_invalid_edits(db):
+    from app.auth import get_google_db
+    from app.main import app
+
+    app.dependency_overrides[get_google_db] = lambda: db
+    head = rolling.initialize(db, SHEET["id"])
+    root = f"/sheets/{SHEET['id']}/workbook"
+    assert request("GET", root + "/preview").json()["version_id"] == head["id"]
+    income = {"sheet": "Income Statement", "address": "Q5", "value": "123.45"}
+    linked = {"sheet": "Balance Sheet", "address": "R4", "value": "='Income Statement'!Q25"}
+    payload = {"expected_version_id": head["id"], "cells": [income, linked]}
+    for cells in ([income, {**linked, "address": "A4"}], [income, {**income, "value": "100"}],
+                  [income, {**income, "address": "Q6", "value": "0.001"}]):
+        assert request("PUT", root + "/cells", json={**payload, "cells": cells}).status_code == 422
+        assert rolling.current(db, SHEET["id"])["id"] == head["id"]
+        assert amount(db) is None
+
+    saved = request("PUT", root + "/cells", json=payload)
+    assert saved.status_code == 200 and saved.json()["version"] == 2
+    assert amount(db) == 123.45
+    assert amount(db, cell="R4", sheet="Balance Sheet") == linked["value"]
+    assert amount(db, head) is None
+    preview = request("GET", root + "/preview").json()
+    assert preview["tabs"][1]["computed"]["R4"] == 12345
+    assert request("PUT", root + "/cells", json=payload).status_code == 409
+
+    cleared = {"expected_version_id": preview["version_id"], "cells": [{**income, "value": ""}]}
+    assert request("PUT", root + "/cells", json=cleared).status_code == 200
+    assert amount(db) is None

@@ -5,7 +5,7 @@ const id = "[0-9a-fA-F-]{36}";
 const routes: Record<string, RegExp> = {
   GET: new RegExp(`^/(finance/access|sheets|sheets/${id}/workbook(?:/preview)?|sheets/${id}/files|files/${id}/download)$`),
   POST: new RegExp(`^/(sheets|sheets/${id}/(?:files|workbook/initialize)|files/${id}/review)$`),
-  PUT: new RegExp(`^/(sheets/${id}/workbook|files/${id}/review)$`),
+  PUT: new RegExp(`^/(sheets/${id}/workbook(?:/cells)?|files/${id}/review)$`),
 };
 
 async function proxy(request: NextRequest, context: { params: Promise<{ path: string[] }> }) {

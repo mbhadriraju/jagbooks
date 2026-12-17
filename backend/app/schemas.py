@@ -73,11 +73,26 @@ class RestoreInput(BaseModel):
     expected_version_id: UUID
 
 
+class WorkbookCellEdit(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    sheet: str = Field(min_length=1, max_length=31)
+    address: str = Field(pattern=r"^[A-Z]{1,3}[1-9][0-9]{0,3}$")
+    value: str = Field(strict=True, max_length=1024)
+
+
+class WorkbookEdits(RestoreInput):
+    cells: list[WorkbookCellEdit] = Field(min_length=1, max_length=500)
+
+
 class ReviewEdits(BaseModel):
     model_config = ConfigDict(extra="forbid")
     category_overrides: dict[
         Annotated[int, Field(ge=0, lt=2000)],
         Annotated[str, Field(min_length=1, max_length=64)],
+    ] = Field(default_factory=dict, max_length=2000)
+    amount_overrides: dict[
+        Annotated[int, Field(ge=0, lt=2000)],
+        Annotated[int, Field(strict=True, ge=-MAX_AMOUNT_CENTS, le=MAX_AMOUNT_CENTS)],
     ] = Field(default_factory=dict, max_length=2000)
 
 

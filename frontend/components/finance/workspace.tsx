@@ -2,14 +2,13 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent, type MouseEvent } from "react";
 import { api, LoginNotice, useSession, XLSX } from "./session";
-import { Charts, WorkbookGrid, type Workbook } from "./workbook";
+import { Charts, WorkbookGrid, type CellEdit, type Workbook } from "./workbook";
 
 const maxUploadMiB = process.env.NODE_ENV === "development" ? 10 : 4;
 
 type Sheet = { id: string; name: string; current_workbook_id: string | null };
-type Download = { id: string; filename: string };
 type Group = { id: string; name: string };
 type Source = { id: string; filename: string; status: string; applied_to_current_workbook: boolean };
 
@@ -22,16 +21,16 @@ export function FinanceWorkspace({ preview = false }: { preview?: boolean }) {
       <div className="preview-note">{session === undefined ? <p>Checking your session…</p> : <LoginNotice />}</div>
     </section>
   ) : <div className="notice">{session === undefined ? <p>Checking your session…</p> : <LoginNotice />}</div>;
-  return <Workspace key={session.user.id} token={session.access_token} userId={session.user.id} preview={preview} />;
+  return <Workspace key={session.user.id} token={session.access_token} preview={preview} />;
 }
 
-function Workspace({ token, userId, preview }: { token: string; userId: string; preview: boolean }) {
+function Workspace({ token, preview }: { token: string; preview: boolean }) {
   const router = useRouter();
+  const sourceInput = useRef<HTMLInputElement>(null);
   const [groups, setGroups] = useState<Group[]>([]);
   const [sheets, setSheets] = useState<Sheet[]>([]);
   const [sheetId, setSheetId] = useState("");
-  const [downloadState, setDownloadState] = useState<{ key: string; version: Download | null }>();
-  const [workbookState, setWorkbookState] = useState<{ id: string; workbook: Workbook }>();
+  const [workbookState, setWorkbookState] = useState<{ sheetId: string; workbook: Workbook }>();
   const [sourceState, setSourceState] = useState<{ key: string; sources: Source[] }>();
   const [sourceOffset, setSourceOffset] = useState(0);
   const [groupId, setGroupId] = useState("");
@@ -41,12 +40,10 @@ function Workspace({ token, userId, preview }: { token: string; userId: string; 
   const [notice, setNotice] = useState("");
   const [reload, setReload] = useState(0);
   const sheet = sheets.find((item) => item.id === sheetId);
-  const downloadKey = `bvw-xlsx:${userId}:${sheetId}`;
   const versionKey = sheet?.current_workbook_id;
-  const workbook = versionKey && workbookState?.id === versionKey ? workbookState.workbook : undefined;
+  const workbook = versionKey && workbookState?.sheetId === sheetId ? workbookState.workbook : undefined;
   const sourceKey = `${sheetId}:${versionKey}:${sourceOffset}`;
   const sources = sourceState?.key === sourceKey ? sourceState.sources : [];
-  const version = downloadState?.key === downloadKey ? downloadState.version : null;
 
   useEffect(() => {
     const request = new AbortController();
@@ -78,14 +75,11 @@ function Workspace({ token, userId, preview }: { token: string; userId: string; 
       .then((response) => response.json())
       .then((data: Workbook) => {
         if (request.signal.aborted) return;
-        let downloaded: Download | null = null;
-        try { downloaded = JSON.parse(localStorage.getItem(downloadKey) || "null"); } catch { /* Ignore invalid storage. */ }
-        setDownloadState({ key: downloadKey, version: downloaded });
-        setWorkbookState({ id: versionKey, workbook: data });
+        setWorkbookState({ sheetId: sheet.id, workbook: data });
       })
       .catch((problem: Error) => { if (!request.signal.aborted) setError(problem.message); });
     return () => request.abort();
-  }, [sheet, versionKey, token, reload, downloadKey]);
+  }, [sheet, versionKey, token, reload]);
 
   useEffect(() => {
     if (preview || !sheet?.current_workbook_id) return;
@@ -107,8 +101,6 @@ function Workspace({ token, userId, preview }: { token: string; userId: string; 
 
   async function download() {
     const response = await api(`/sheets/${sheetId}/workbook`, token);
-    const id = response.headers.get("x-workbook-version");
-    if (!id) throw new Error("Could not identify the downloaded workbook version.");
     const filename = /filename="([^"]+)"/.exec(response.headers.get("content-disposition") ?? "")?.[1] ?? "workbook.xlsx";
     const url = URL.createObjectURL(await response.blob());
     const link = document.createElement("a");
@@ -116,9 +108,24 @@ function Workspace({ token, userId, preview }: { token: string; userId: string; 
     link.download = filename;
     link.click();
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-    const base = { id, filename };
-    setDownloadState({ key: downloadKey, version: base });
-    try { localStorage.setItem(downloadKey, JSON.stringify(base)); } catch { /* Available for this visit. */ }
+  }
+
+  async function saveWorkbookCells(versionId: string, cells: CellEdit[]) {
+    await api(`/sheets/${sheetId}/workbook/cells`, token, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ expected_version_id: versionId, cells }),
+    });
+    setError("");
+    setReload((value) => value + 1);
+  }
+
+  function chooseFileIfEmpty(event: MouseEvent<HTMLButtonElement>) {
+    const input = event.currentTarget.form?.elements.namedItem("file");
+    if (input instanceof HTMLInputElement && !input.files?.length) {
+      event.preventDefault();
+      input.click();
+    }
   }
 
   function fileFrom(event: FormEvent<HTMLFormElement>) {
@@ -135,12 +142,11 @@ function Workspace({ token, userId, preview }: { token: string; userId: string; 
       const file = fileFrom(event);
       const root = `/sheets/${sheetId}`;
       if (replacement) {
-        if (!version || !file.name.toLowerCase().endsWith(".xlsx")) throw new Error("Choose an edited XLSX based on the downloaded version.");
-        await api(`${root}/workbook?expected_version_id=${encodeURIComponent(version.id)}`, token, {
+        if (!workbook) throw new Error("Open the current workbook before replacing it.");
+        if (!file.name.toLowerCase().endsWith(".xlsx")) throw new Error("Choose an XLSX workbook.");
+        await api(`${root}/workbook?expected_version_id=${encodeURIComponent(workbook.version_id)}`, token, {
           method: "PUT", body: file, headers: { "Content-Type": XLSX },
         });
-        try { localStorage.removeItem(downloadKey); } catch { /* Session state still updates. */ }
-        setDownloadState({ key: downloadKey, version: null });
         setNotice("Edited workbook saved.");
         setReload((value) => value + 1);
       } else {
@@ -192,12 +198,15 @@ function Workspace({ token, userId, preview }: { token: string; userId: string; 
               {preview ? <Link className="button" href="/analysis">Open analysis</Link> : workbook && (
                 <div className="workbook-actions">
                   <button className="button" disabled={!!busy} onClick={() => void run("Downloading…", download)}>Download Excel</button>
-                  <a className="button primary" href="#update-workbook">Upload source</a>
+                  <button type="button" className="button primary" disabled={!!busy} onClick={() => {
+                    sourceInput.current?.focus();
+                    sourceInput.current?.click();
+                  }}>Upload source</button>
                 </div>
               )}
             </div>
             {!preview && sheets.length > 1 && <label className="sheet-select">Workbook <select value={sheetId} disabled={!!busy} onChange={(event) => { setSheetId(event.target.value); setSourceOffset(0); setNotice(""); setError(""); }}>{sheets.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>}
-            {workbook ? <WorkbookGrid key={sheetId} workbook={workbook} preview={preview} /> : !sheet.current_workbook_id ? (
+            {workbook ? <WorkbookGrid key={sheetId} workbook={workbook} preview={preview} onSave={preview ? undefined : saveWorkbookCells} /> : !sheet.current_workbook_id ? (
               <div className="notice">
                 <p>This workbook needs to be initialized.</p>
                 {!preview && <button className="button primary" disabled={!!busy} onClick={() => void run("Initializing…", async () => {
@@ -215,15 +224,14 @@ function Workspace({ token, userId, preview }: { token: string; userId: string; 
                 <form onSubmit={(event) => upload(event, false)}>
                   <h3>Upload source</h3>
                   <p>PDF, PNG, JPEG, XLSX, CSV or WebP, up to {maxUploadMiB} MiB. Review the extracted changes before applying them.</p>
-                  <input name="file" type="file" aria-label="Source document" accept=".pdf,.png,.jpeg,.jpg,.webp,.xlsx,.csv" required disabled={!!busy} />
-                  <button className="button primary" disabled={!!busy}>Upload and review</button>
+                  <input ref={sourceInput} name="file" type="file" aria-label="Source document" accept=".pdf,.png,.jpeg,.jpg,.webp,.xlsx,.csv" required disabled={!!busy} />
+                  <button type="submit" className="button primary" disabled={!!busy} onClick={chooseFileIfEmpty}>Upload and review</button>
                 </form>
-                <form key={version?.id ?? "replacement"} onSubmit={(event) => upload(event, true)}>
+                <form key={versionKey} onSubmit={(event) => upload(event, true)}>
                   <h3>Upload edited Excel</h3>
-                  <p>{version ? `Upload edits based on ${version.filename} (up to ${maxUploadMiB} MiB).` : "Download the workbook first, then make your edits in Excel."}</p>
-                  <input name="file" type="file" aria-label="Edited Excel workbook" accept=".xlsx" required disabled={!version || !!busy} />
-                  {version && <label className="check"><input type="checkbox" required /> My edits are based on {version.filename}</label>}
-                  <button className="button" disabled={!version || !!busy}>Replace workbook</button>
+                  <p>Replace the current workbook with an XLSX file up to {maxUploadMiB} MiB.</p>
+                  <input name="file" type="file" aria-label="Edited Excel workbook" accept=".xlsx" required disabled={!!busy} />
+                  <button type="submit" className="button" disabled={!!busy} onClick={chooseFileIfEmpty}>Replace workbook</button>
                 </form>
               </div>
               <p role="status">{busy}</p>
